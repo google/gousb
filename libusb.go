@@ -313,11 +313,9 @@ func (libusbImpl) getDeviceDesc(d *libusbDevice) (*DeviceDesc, error) {
 			Len:  int(cfg.bNumInterfaces),
 			Cap:  int(cfg.bNumInterfaces),
 		}
-		c.Interfaces = make([]InterfaceDesc, 0, len(ifaces))
-		// a map of interface numbers to a set of alternate settings numbers
-		hasIntf := make(map[int]map[int]bool)
+		rawIfaces := make([][]InterfaceSetting, 0, len(ifaces))
 		for _, iface := range ifaces {
-			if iface.num_altsetting == 0 {
+			if iface.num_altsetting <= 0 {
 				continue
 			}
 
@@ -327,7 +325,7 @@ func (libusbImpl) getDeviceDesc(d *libusbDevice) (*DeviceDesc, error) {
 				Len:  int(iface.num_altsetting),
 				Cap:  int(iface.num_altsetting),
 			}
-			descs := make([]InterfaceSetting, 0, len(alts))
+			settings := make([]InterfaceSetting, 0, len(alts))
 			for _, alt := range alts {
 				i := InterfaceSetting{
 					Number:     int(alt.bInterfaceNumber),
@@ -337,15 +335,6 @@ func (libusbImpl) getDeviceDesc(d *libusbDevice) (*DeviceDesc, error) {
 					Protocol:   Protocol(alt.bInterfaceProtocol),
 					iInterface: int(alt.iInterface),
 				}
-
-				if hasIntf[i.Number][i.Alternate] {
-					log.Printf("Device on bus %d address %d offered a descriptor for config %d with two different entries with the same interface number (%d) and the same alternate setting number (%d). gousb will use only the first one.", dev.Bus, dev.Address, c.Number, i.Number, i.Alternate)
-					continue
-				}
-				if hasIntf[i.Number] == nil {
-					hasIntf[i.Number] = make(map[int]bool)
-				}
-				hasIntf[i.Number][i.Alternate] = true
 
 				var ends []C.struct_libusb_endpoint_descriptor
 				*(*reflect.SliceHeader)(unsafe.Pointer(&ends)) = reflect.SliceHeader{
@@ -358,19 +347,47 @@ func (libusbImpl) getDeviceDesc(d *libusbDevice) (*DeviceDesc, error) {
 					epi := libusbEndpoint(end).endpointDesc(dev)
 					i.Endpoints[epi.Address] = epi
 				}
-				descs = append(descs, i)
+				settings = append(settings, i)
 			}
-			c.Interfaces = append(c.Interfaces, InterfaceDesc{
-				Number:      descs[0].Number,
-				AltSettings: descs,
-			})
+			rawIfaces = append(rawIfaces, settings)
 		}
+		c.Interfaces = buildInterfaceDescs(dev.Bus, dev.Address, c.Number, rawIfaces)
 		C.libusb_free_config_descriptor(cfg)
 		cfgs[c.Number] = c
 	}
 
 	dev.Configs = cfgs
 	return dev, nil
+}
+
+// buildInterfaceDescs builds deduplicated InterfaceDescs from the raw per-interface
+// alternate setting lists reported by libusb for a configuration.
+func buildInterfaceDescs(bus, addr, cfgNum int, rawIfaces [][]InterfaceSetting) []InterfaceDesc {
+	ifaces := make([]InterfaceDesc, 0, len(rawIfaces))
+	// a map of interface numbers to a set of alternate settings numbers
+	hasIntf := make(map[int]map[int]bool)
+	for _, alts := range rawIfaces {
+		descs := make([]InterfaceSetting, 0, len(alts))
+		for _, i := range alts {
+			if hasIntf[i.Number][i.Alternate] {
+				log.Printf("Device on bus %d address %d offered a descriptor for config %d with two different entries with the same interface number (%d) and the same alternate setting number (%d). gousb will use only the first one.", bus, addr, cfgNum, i.Number, i.Alternate)
+				continue
+			}
+			if hasIntf[i.Number] == nil {
+				hasIntf[i.Number] = make(map[int]bool)
+			}
+			hasIntf[i.Number][i.Alternate] = true
+			descs = append(descs, i)
+		}
+		if len(descs) == 0 {
+			continue
+		}
+		ifaces = append(ifaces, InterfaceDesc{
+			Number:      descs[0].Number,
+			AltSettings: descs,
+		})
+	}
+	return ifaces
 }
 
 func (libusbImpl) dereference(d *libusbDevice) {
