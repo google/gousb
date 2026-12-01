@@ -302,3 +302,104 @@ func TestInterface(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildInterfaceDescs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		rawIfaces [][]InterfaceSetting
+		want      []InterfaceDesc
+	}{
+		{
+			name: "normal",
+			rawIfaces: [][]InterfaceSetting{
+				{{Number: 0, Alternate: 0}},
+				{{Number: 1, Alternate: 0}, {Number: 1, Alternate: 1}},
+			},
+			want: []InterfaceDesc{
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 0}}},
+				{Number: 1, AltSettings: []InterfaceSetting{{Number: 1, Alternate: 0}, {Number: 1, Alternate: 1}}},
+			},
+		},
+		{
+			name: "noncontiguous duplicate interface",
+			rawIfaces: [][]InterfaceSetting{
+				{{Number: 0, Alternate: 0, Class: ClassVendorSpec}},
+				{{Number: 1, Alternate: 0}},
+				{{Number: 0, Alternate: 0, Class: ClassHID}},
+			},
+			want: []InterfaceDesc{
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 0, Class: ClassVendorSpec}}},
+				{Number: 1, AltSettings: []InterfaceSetting{{Number: 1, Alternate: 0}}},
+			},
+		},
+		{
+			name: "duplicate within same interface",
+			rawIfaces: [][]InterfaceSetting{
+				{
+					{Number: 0, Alternate: 0, Class: ClassVendorSpec},
+					{Number: 0, Alternate: 0, Class: ClassHID},
+					{Number: 0, Alternate: 1},
+				},
+			},
+			want: []InterfaceDesc{
+				{
+					Number: 0,
+					AltSettings: []InterfaceSetting{
+						{Number: 0, Alternate: 0, Class: ClassVendorSpec},
+						{Number: 0, Alternate: 1},
+					},
+				},
+			},
+		},
+		{
+			name: "partial duplicate across noncontiguous entries",
+			rawIfaces: [][]InterfaceSetting{
+				{{Number: 0, Alternate: 0, Class: ClassVendorSpec}},
+				{{Number: 1, Alternate: 0}},
+				{{Number: 0, Alternate: 0, Class: ClassHID}, {Number: 0, Alternate: 1}},
+			},
+			want: []InterfaceDesc{
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 0, Class: ClassVendorSpec}}},
+				{Number: 1, AltSettings: []InterfaceSetting{{Number: 1, Alternate: 0}}},
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 1}}},
+			},
+		},
+		{
+			name: "all duplicates across multiple alt settings",
+			rawIfaces: [][]InterfaceSetting{
+				{{Number: 0, Alternate: 0}, {Number: 0, Alternate: 1}},
+				{{Number: 1, Alternate: 0}},
+				{{Number: 0, Alternate: 0}, {Number: 0, Alternate: 1}},
+			},
+			want: []InterfaceDesc{
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 0}, {Number: 0, Alternate: 1}}},
+				{Number: 1, AltSettings: []InterfaceSetting{{Number: 1, Alternate: 0}}},
+			},
+		},
+		{
+			name: "empty interface entry",
+			rawIfaces: [][]InterfaceSetting{
+				{},
+				{{Number: 0, Alternate: 0}},
+			},
+			want: []InterfaceDesc{
+				{Number: 0, AltSettings: []InterfaceSetting{{Number: 0, Alternate: 0}}},
+			},
+		},
+		{
+			name:      "no interfaces",
+			rawIfaces: nil,
+			want:      []InterfaceDesc{},
+		},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := buildInterfaceDescs(1, 2, 1, tc.rawIfaces)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("buildInterfaceDescs() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
